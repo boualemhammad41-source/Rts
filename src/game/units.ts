@@ -500,23 +500,48 @@ function doAttackOrder(g: Game, u: Unit, dt: number) {
     return;
   }
   let tgt: any = u.target ? g.get(u.target) : null;
-  if (tgt && (tgt.dead || tgt.team === u.team)) {
+  if (tgt && !validTarget(g, u, tgt, -1, u.x, u.y)) {
     tgt = null;
     u.target = 0;
     u.needPath = true;
     u.dest = null;
   }
-  if (!tgt) tgt = main;
-  if (tgt.kind === "unit" && !g.visible(u.team, tgt.x, tgt.y) && tgt === main) {
-    // lost sight: go to last known position
-    const r = approach(g, u, dt, tgt.x, tgt.y, 0, 0.5);
-    if (r !== 0) u.order = { t: "idle" };
+  if (tgt) {
+    if (engage(g, u, dt, tgt) === 1) {
+      u.target = 0;
+      u.needPath = true;
+      u.dest = null;
+    }
     return;
   }
-  if (engage(g, u, dt, tgt) === 1) {
-    if (tgt !== main) { u.target = 0; u.needPath = true; u.dest = null; }
-    else u.order = { t: "idle" };
+
+  if (!validTarget(g, u, main, -1, u.x, u.y)) {
+    if (main.kind === "unit" && !main.dead && !main.inside) {
+      const x = o.lastKnownX ?? main.x;
+      const y = o.lastKnownY ?? main.y;
+      const r = approach(g, u, dt, x, y, 0, 0.5);
+      if (r !== 0) {
+        u.order = { t: "idle" };
+        u.hx = x;
+        u.hy = y;
+      }
+    } else {
+      u.order = { t: "idle" };
+      u.hx = u.x;
+      u.hy = u.y;
+      u.target = 0;
+      u.needPath = false;
+      u.dest = null;
+      u.path = null;
+    }
+    return;
   }
+
+  if (main.kind === "unit") {
+    o.lastKnownX = main.x;
+    o.lastKnownY = main.y;
+  }
+  if (engage(g, u, dt, main) === 1) u.order = { t: "idle" };
 }
 
 function doPatrol(g: Game, u: Unit, dt: number) {
@@ -663,10 +688,9 @@ function doEnter(g: Game, u: Unit, dt: number) {
 }
 
 // ---------------------------------------------------------------- economy: build / repair / gather
-function completeBuilding(g: Game, b: Building) {
+export function completeBuilding(g: Game, b: Building) {
   b.done = true;
   b.progress = 1;
-  b.hp = b.maxHp;
   g.teams[b.team].stats.built++;
   g.recalcTeam(b.team);
   g.fogT = 0;
@@ -732,7 +756,6 @@ function doBuild(g: Game, u: Unit, dt: number) {
     const wt = b.type === "wall" ? [3, 5, 7][b.wlevel] : time;
     const inc = (dt * sp) / wt;
     b.progress = Math.min(1, b.progress + inc);
-    b.hp = Math.min(b.maxHp, b.hp + b.maxHp * 0.9 * inc);
     if (b.progress >= 1) completeBuilding(g, b);
   } else if (b.att) {
     b.att.progress = Math.min(1, b.att.progress + (dt * sp) / ATTACH[b.att.key].time);

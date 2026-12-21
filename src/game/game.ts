@@ -224,16 +224,18 @@ export class Game {
     }
     return { m: d.armM + bonus / 2, p: d.armP + bonus * 3, s: d.armS + bonus / 3 };
   }
-  addBuilding(type: string, team: number, tx: number, ty: number, done: boolean) {
+  addBuilding(type: string, team: number, tx: number, ty: number, done: boolean, paidCost: Cost | null = null) {
     const d = BUILDINGS[type];
     const b: Building = {
       id: this.nextId++, kind: "building", type, team, x: tx, y: ty, w: d.w, h: d.h, hp: 1, maxHp: 1,
       progress: done ? 1 : 0, done, level: 1, wlevel: type === "wall" ? this.teams[team].mods.wallLevel : 0,
       queue: [], rally: null, cd: Math.random(), att: null, gateMode: "auto", gateAnim: 0, garrison: [], upg: null,
-      anim: Math.random() * 10, lastHit: -99, dead: false, workers: 0, beaconLit: 0, qstamp: 0, flash: 0, festivalUntil: 0,
+      anim: Math.random() * 10, lastHit: -99, dead: false, workers: 0, beaconLit: 0, paidCost: paidCost ? { ...paidCost } : null, qstamp: 0, flash: 0, festivalUntil: 0,
     };
     b.maxHp = this.calcMaxHp(b);
-    b.hp = done ? b.maxHp : b.maxHp * 0.1;
+    // Construction progress controls functionality, not health. Foundations
+    // start at full HP and retain combat damage throughout construction.
+    b.hp = b.maxHp;
     for (let y = ty; y < ty + d.h; y++) for (let x = tx; x < tx + d.w; x++) this.occ[y * this.N + x] = b.id;
     this.buildings.push(b);
     this.byId.set(b.id, b);
@@ -473,7 +475,7 @@ export class Game {
     const cost = this.costOf(team, key);
     if (!this.canAfford(team, cost)) return { err: "Not enough resources" };
     this.pay(team, cost);
-    const b = this.addBuilding(key, team, tx, ty, false);
+    const b = this.addBuilding(key, team, tx, ty, false, cost);
     if (team === 0) sfx.play("placed", this.cx(b), this.cy(b));
     this.orderBuild(builders, b.id);
     return { b };
@@ -500,9 +502,8 @@ export class Game {
   demolish(team: number, bid: number) {
     const b = this.building(bid);
     if (!b || b.team !== team) return;
-    const cost = b.type === "wall" ? this.costOf(team, "wall") : BUILDINGS[b.type].cost;
-    this.refund(team, cost, b.done ? 0.4 : 0.8);
-    for (const q of b.queue) if (q.kind === "unit") this.refund(team, this.unitCost(team, q.key), 1);
+    if (b.paidCost) this.refund(team, b.paidCost, b.done ? 0.4 : 0.8);
+    for (const q of b.queue) if (q.kind === "unit") this.refund(team, q.paidCost, 1);
     b.queue.forEach((q) => { if (q.kind === "unit" && UNITS[q.key].general) delete this.teams[team].generals[UNITS[q.key].general!]; });
     b.queue = [];
     this.killBuilding(b, -1, true);
@@ -547,7 +548,7 @@ export class Game {
     if (t.pop + d.pop > t.popCap) return "Population limit reached — build Houses";
     this.pay(b.team, cost);
     const tt = this.trainTime(b.team, b, key);
-    b.queue.push({ kind: "unit", key, t: tt, total: tt });
+    b.queue.push({ kind: "unit", key, t: tt, total: tt, paidCost: { ...cost } });
     if (d.general) t.generals[d.general] = -1;
     this.recalcTeam(b.team);
     if (b.team === 0) sfx.play("click");
@@ -572,7 +573,7 @@ export class Game {
     if (b.queue.length >= 6) return "Queue is full";
     if (!this.canAfford(b.team, d.cost)) return "Not enough resources";
     this.pay(b.team, d.cost);
-    b.queue.push({ kind: "tech", key, t: d.time, total: d.time });
+    b.queue.push({ kind: "tech", key, t: d.time, total: d.time, paidCost: { ...d.cost } });
     if (b.team === 0) sfx.play("click");
     return null;
   }
@@ -581,10 +582,10 @@ export class Game {
     if (!b || !b.queue[index]) return;
     const q = b.queue.splice(index, 1)[0];
     if (q.kind === "unit") {
-      this.refund(b.team, this.unitCost(b.team, q.key));
+      this.refund(b.team, q.paidCost);
       const g = UNITS[q.key].general;
       if (g) delete this.teams[b.team].generals[g];
-    } else this.refund(b.team, TECHS[q.key].cost);
+    } else this.refund(b.team, q.paidCost);
     this.recalcTeam(b.team);
     if (b.team === 0) sfx.play("click");
   }
@@ -809,7 +810,11 @@ export class Game {
         if (d.cls === "special" && d.heal) this.setOrder(u, { t: "move", x: tgt.x, y: tgt.y });
         continue;
       }
-      this.setOrder(u, { t: "attack", id: tid });
+      this.setOrder(u, {
+        t: "attack",
+        id: tid,
+        ...(tgt.kind === "unit" ? { lastKnownX: tgt.x, lastKnownY: tgt.y } : {}),
+      });
       u.stance = "aggressive";
     }
   }
@@ -1130,13 +1135,22 @@ export class Game {
     this.victoryT -= dt;
     if (this.victoryT <= 0 && this.winner < 0) {
       this.victoryT = 1;
-      for (let t = 0; t < 2; t++) {
-        const has = this.buildings.some((b) => b.team === t && !b.dead && (b.type === "town_center" || b.type === "keep"));
-        if (!has && !this.teams[t].defeated) {
-          this.teams[t].defeated = true;
-          this.winner = 1 - t;
-          sfx.play(this.winner === 0 ? "victory" : "defeat");
-        }
+      const hasQualifyingBuilding = (team: number) =>
+        this.buildings.some((b) => b.team === team && !b.dead && b.done && (b.type === "town_center" || b.type === "keep"));
+      const alive = [hasQualifyingBuilding(0), hasQualifyingBuilding(1)];
+      if (!alive[0] && !alive[1]) {
+        // Simultaneous destruction of both teams' completed objectives is a draw.
+        this.teams[0].defeated = true;
+        this.teams[1].defeated = true;
+        this.winner = 2;
+      } else if (!alive[0]) {
+        this.teams[0].defeated = true;
+        this.winner = 1;
+        sfx.play("defeat");
+      } else if (!alive[1]) {
+        this.teams[1].defeated = true;
+        this.winner = 0;
+        sfx.play("victory");
       }
     }
   }
@@ -1150,15 +1164,12 @@ export class Game {
       if (Math.random() < 0.4) this.fx("smoke", b.x + Math.random() * b.w, b.y + Math.random() * b.h, this.height(this.cx(b), this.cy(b)) + d.height * 0.6, "#444", 1, 5, 0.4, 1.6);
     }
     if (!b.done) {
-      // progress is advanced by builders; keep hp tied to progress
-      b.hp = Math.max(b.hp, b.maxHp * (0.1 + 0.9 * b.progress) - 0.0001 * 0);
+      // Progress is advanced by builders and is independent of structural HP.
       return;
     }
     const q = b.queue[0];
     if (q) {
-      let sp = 1 + 0.2 * (b.level - 1);
-      if (q.kind === "tech") sp = 1;
-      q.t -= dt * sp;
+      q.t -= dt;
       if (q.t <= 0) {
         b.queue.shift();
         if (q.kind === "unit") this.spawnFromQueue(b, q.key);

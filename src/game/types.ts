@@ -134,6 +134,8 @@ export interface Order {
   x?: number;
   y?: number;
   id?: number;
+  lastKnownX?: number;
+  lastKnownY?: number;
   res?: Res;
   sub?: string;
 }
@@ -211,6 +213,7 @@ export interface QItem {
   key: string;
   t: number;
   total: number;
+  paidCost: Cost;
 }
 
 export interface Attach {
@@ -250,6 +253,7 @@ export interface Building {
   dead: boolean;
   workers: number;
   beaconLit: number;
+  paidCost: Cost | null;
   qstamp: number;
   flash: number;
   festivalUntil: number;

@@ -310,7 +310,7 @@ export class Controller {
     canvas.addEventListener("pointerdown", this.onDown);
     canvas.addEventListener("pointermove", this.onMove);
     canvas.addEventListener("pointerup", this.onUp);
-    canvas.addEventListener("pointercancel", this.onUp);
+    canvas.addEventListener("pointercancel", this.onCancel);
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     window.addEventListener("keydown", this.onKey);
@@ -322,7 +322,7 @@ export class Controller {
     c.removeEventListener("pointerdown", this.onDown);
     c.removeEventListener("pointermove", this.onMove);
     c.removeEventListener("pointerup", this.onUp);
-    c.removeEventListener("pointercancel", this.onUp);
+    c.removeEventListener("pointercancel", this.onCancel);
     c.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKeyUp);
@@ -451,6 +451,21 @@ export class Controller {
       }
     }
     if (!this.moved) this.tap(p.x, p.y, e.pointerType === "mouse", e.shiftKey);
+  };
+  onCancel = (e: PointerEvent) => {
+    this.ptrs.delete(e.pointerId);
+    // Cancellation invalidates the whole gesture (including an active pinch).
+    // It must never be interpreted as a tap, placement confirmation, or command.
+    this.ptrs.clear();
+    this.gesture = "none";
+    this.moved = false;
+    this.pinchDist = 0;
+    this.wallStart = null;
+    this.view.box = null;
+    this.view.ghost = null;
+    this.ghostErr = null;
+    this.wallInfo = null;
+    this.notify();
   };
   zoomAt(sx: number, sy: number, nz: number) {
     nz = Math.max(0.42, Math.min(1.7, nz));
