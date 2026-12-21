@@ -117,17 +117,18 @@ function PauseMenu({ ctl, onExit, onRestart }: { ctl: Controller; onExit: () => 
 
 function GameOver({ ctl, onExit, onRestart }: { ctl: Controller; onExit: () => void; onRestart: () => void }) {
   const g = ctl.g;
+  const draw = g.winner === 2;
   const win = g.winner === 0;
   const s = g.teams[0].stats;
   const e = g.teams[1].stats;
   const mm = Math.floor(g.time / 60);
-  useEffect(() => { sfx.play(win ? "victory" : "defeat"); }, [win]);
+  useEffect(() => { if (!draw) sfx.play(win ? "victory" : "defeat"); }, [draw, win]);
   return (
     <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/75 p-3">
-      <div className={`w-full max-w-sm rounded-2xl border-4 p-5 text-center shadow-2xl ${win ? "border-yellow-400 bg-stone-900" : "border-red-600 bg-stone-950"}`}>
-        <div className="text-5xl">{win ? "👑" : "💀"}</div>
-        <div className={`mt-1 text-3xl font-black ${win ? "text-yellow-300" : "text-red-400"}`}>{win ? "VICTORY!" : "DEFEAT"}</div>
-        <div className="mt-1 text-sm text-stone-300">{win ? "The Crimson Empire has fallen. Long live the king!" : "Your Town Center has fallen…"}</div>
+      <div className={`w-full max-w-sm rounded-2xl border-4 p-5 text-center shadow-2xl ${draw ? "border-stone-400 bg-stone-900" : win ? "border-yellow-400 bg-stone-900" : "border-red-600 bg-stone-950"}`}>
+        <div className="text-5xl">{draw ? "⚖️" : win ? "👑" : "💀"}</div>
+        <div className={`mt-1 text-3xl font-black ${draw ? "text-stone-200" : win ? "text-yellow-300" : "text-red-400"}`}>{draw ? "DRAW" : win ? "VICTORY!" : "DEFEAT"}</div>
+        <div className="mt-1 text-sm text-stone-300">{draw ? "Both kingdoms lost their last completed Town Center or Keep." : win ? "The Crimson Empire has fallen. Long live the king!" : "Your kingdom has lost its last completed Town Center or Keep…"}</div>
         <div className="mt-3 grid grid-cols-2 gap-2 text-left text-[12px] text-stone-200">
           <div className="rounded bg-black/40 p-2">⏱ Time: {mm} min</div>
           <div className="rounded bg-black/40 p-2">⚔ Kills: {s.kills}</div>
